@@ -1,4 +1,4 @@
-const C='arshad-v2', F=['./','index.html','app.js','manifest.webmanifest','icon-192.png','icon-512.png'];
+const C='arshad-v3', F=['./','index.html','app.js','manifest.webmanifest','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F))));
 // اول شبکه، در حالت offline از cache
 self.addEventListener('fetch',e=>{

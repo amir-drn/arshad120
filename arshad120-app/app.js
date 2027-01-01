@@ -31,7 +31,7 @@ function queue(mode){
 }
 
 let tab='home', q=[], shown=false, mode=null, undo=null, score={yes:0,n:0};
-const TABS={home:'امروز',import:'ورود سؤال',toc:'فهرست کتاب',set:'تنظیمات'};
+const TABS={home:'امروز',import:'ورود سؤال',cards:'کارت‌ها',toc:'فهرست کتاب',set:'تنظیمات'};
 function render(){
   document.body.className=dayTrack();
   $('nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${v}</button>`).join('');
@@ -69,8 +69,11 @@ toc(){
   <label>درس<select id="sid" class="w">${options()}</select></label><label>عکس فهرست (بار اول اینترنت لازم است)<input type="file" accept="image/*" id="img" class="w"></label><small id="st"></small><input id="book" class="w" placeholder="نام کتاب"><textarea id="raw" placeholder="فصل ۶ | حافظه کاری | ۱۴۰-۱۷۰"></textarea><button class="w p" data-toc>افزودن فهرست</button>
   ${S.toc.map(t=>{const n=S.cards.filter(c=>c.toc===t.id).length;return `<div class="box"><b>${esc(t.chapter)}: ${esc(t.topic)}</b>\n<small>${esc(t.book)}، ص ${esc(t.pages)} | ${fa(n)} سؤال | ${n>=3?'اولویت بالا':n?'اولویت متوسط':'بدون سؤال؛ فعلاً کم‌اهمیت'}</small>\n<button data-rm="${t.id}">حذف</button></div>`}).join('')}`;
 },
+cards(){
+  return `<h2>همه کارت‌ها (${fa(S.cards.length)})</h2><input id="find" class="w" placeholder="جستجو در سؤال، پاسخ یا مبحث"><select id="flt" class="w"><option value="">همه درس‌ها</option>${options()}</select><div id="list">${cardList()}</div>`;
+},
 set(){
-  return `<h2>تنظیمات</h2><label>تاریخ روز اول<input type="date" class="w" data-set="start" value="${S.start}"></label><label>سقف کارت روزانه<input type="number" min="1" class="w" data-set="limit" value="${S.limit}"></label>
+  return `<h2>تنظیمات</h2><small>نسخه ۳</small><label>تاریخ روز اول<input type="date" class="w" data-set="start" value="${S.start}"></label><label>سقف کارت روزانه<input type="number" min="1" class="w" data-set="limit" value="${S.limit}"></label>
   <h2>ضرایب</h2>${S.subjects.map(s=>`<label class="row"><span style="flex:1">${s.name} <small>${TRACK[s.track]}</small></span><input type="number" min="1" max="12" style="width:80px" data-w="${s.id}" value="${s.weight}"></label>`).join('')}
   <h2>پشتیبان‌گیری</h2><div class="row"><button data-export>دانلود فایل پشتیبان</button></div><label>بازیابی از فایل<input type="file" accept=".json" class="w" id="file"></label>`;
 }};
@@ -149,14 +152,38 @@ document.addEventListener('change',e=>{
 render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
-async function ocr(file){
-  const st=$('#st');st.textContent='در حال خواندن عکس...';
-  try{
-    if(!window.Tesseract)await new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';e.onload=ok;e.onerror=no;document.head.append(e)});
-    const r=await Tesseract.recognize(file,'fas+eng');
-    $('#raw').value+=r.data.text;st.textContent='تمام شد؛ متن را اصلاح کنید.';
-  }catch(e){st.textContent='عکس خوانده نشد؛ اینترنت را بررسی و دوباره تلاش کنید.'}
+// بزرگ‌نمایی و خاکستری‌کردن عکس، دقت OCR را بیشتر می‌کند
+async function prepare(file){
+  const img=await createImageBitmap(file), k=Math.min(3,Math.max(1,2000/img.width),3000/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height),p=d.data;
+  for(let i=0;i<p.length;i+=4){const g=.3*p[i]+.59*p[i+1]+.11*p[i+2],v=Math.max(0,Math.min(255,(g-128)*1.4+128));p[i]=p[i+1]=p[i+2]=v}
+  x.putImageData(d,0,0);return c;
 }
+async function ocr(file){
+  const say=t=>{const e=$('#st');if(e)e.textContent=t};let w;
+  say('در حال آماده‌سازی...');
+  try{
+    if(!window.Tesseract)await new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';e.onload=ok;e.onerror=()=>no(new Error('کتابخانه OCR دانلود نشد'));document.head.append(e)});
+    w=await Tesseract.createWorker('fas',1,{logger:m=>say(`${m.status} ${fa(Math.round(m.progress*100))}٪`)});
+    const r=await w.recognize(await prepare(file)), text=r.data.text.trim();
+    const box=$('#raw');if(box&&tab==='toc')box.value+=text+'\n';
+    say(text?`تمام شد (اطمینان ${fa(Math.round(r.data.confidence))}٪)؛ متن را اصلاح کنید.`:'متنی پیدا نشد؛ عکس صاف و واضح‌تری بگیرید.');
+  }catch(e){say('خطای OCR: '+(e.message||e))}
+  finally{if(w)await w.terminate()}
+}
+function cardList(text='',sid=''){
+  const f=norm(text), list=S.cards.filter(c=>(sid===''||c.sid===+sid)&&norm(`${c.q} ${c.a} ${c.topic}`).includes(f));
+  return list.map(c=>`<details class="box"><summary>${esc(c.q)}</summary>${esc(c.a)}\n<small>${sub(c.sid).name} | خانه ${fa(c.box)}${c.weak?' | بلد نیستم':''}${c.ref?' | '+esc(c.ref):''}</small>\n<button data-cedit="${c.id}">ویرایش پاسخ</button> <button data-cdel="${c.id}">حذف</button></details>`).join('')||'<div class="box">کارتی پیدا نشد. از «ورود سؤال» کارت بسازید.</div>';
+}
+function refreshList(){$('#list').innerHTML=cardList($('#find').value,$('#flt').value)}
+document.addEventListener('input',e=>{if(e.target.id==='find'||e.target.id==='flt')refreshList()});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const {cedit,cdel}=b.dataset;
+  if(cedit){const c=S.cards.find(c=>c.id===cedit),a=prompt('متن پاسخ:',c.a);if(a&&a.trim()){c.a=a.trim();save();refreshList()}}
+  if(cdel&&confirm('این کارت حذف شود؟')){S.cards=S.cards.filter(c=>c.id!==cdel);undo=null;save();refreshList()}
+});
 document.addEventListener('change',e=>{
   const t=e.target,f=t.files&&t.files[0];if(!f)return;
   if(t.id==='img')ocr(f);
